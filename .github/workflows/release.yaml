@@ -1,0 +1,36 @@
+name: Release assets
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to build and attach the file to (e.g. v1.7.0)"
+        required: true
+
+permissions: {}
+
+jobs:
+  assets:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - name: Checkout the tag
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Build
+        run: node scripts/build-release.mjs --expect "$TAG"
+
+      - name: List the ZIP
+        run: unzip -l build/timetable-card.zip
+
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" build/timetable-card.zip --clobber --repo "$GITHUB_REPOSITORY"
