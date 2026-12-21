@@ -2,12 +2,15 @@
 
 A custom Home Assistant Lovelace card that displays calendar events in a weekly school-style timetable grid.
 
+**[Try the live demo](https://kingdando8430.github.io/HA-Timetable-Card/demo/)**
+
 [![hacs_badge](https://img.shields.io/badge/HACS-Default-41BDF5.svg)](https://github.com/hacs/default)
 [![GitHub release](https://img.shields.io/github/v/release/KingDando8430/HA-Timetable-Card)](https://github.com/KingDando8430/HA-Timetable-Card/releases)
 [![Latest Release](https://img.shields.io/github/release-date/KingDando8430/HA-Timetable-Card?style=flat&label=Latest%20Release)](https://github.com/KingDando8430/HA-Timetable-Card/releases)
 [![Open Issues](https://img.shields.io/github/issues/KingDando8430/HA-Timetable-Card?style=flat&label=Open%20Issues)](https://github.com/KingDando8430/HA-Timetable-Card/issues)
 [![GitHub stars](https://img.shields.io/github/stars/KingDando8430/HA-Timetable-Card?style=flat&label=Stars)](https://github.com/KingDando8430/HA-Timetable-Card/stargazers)
 [![Website](https://img.shields.io/badge/Website-OPEN_HERE-blue)](https://kingdando8430.github.io/HA-Timetable-Card/)
+[![Live Demo](https://img.shields.io/badge/Live_Demo-TRY_IT-brightgreen)](https://kingdando8430.github.io/HA-Timetable-Card/demo/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 ---
@@ -33,10 +36,13 @@ A custom Home Assistant Lovelace card that displays calendar events in a weekly 
 * ⏭️ **Auto-switch week** — automatically jumps to the next week once the visible days are over
 * 🔁 **Dynamic day view** — show a rolling window (e.g. today + the next 2 days) instead of a fixed week
 * ➕ **Quick add-event button** — optionally add a floating button to create new calendar events without leaving the card
+* 🗑️ **Delete events** — optionally delete an event right from its pop-up; for repeating events choose between only this one or this and all following
 * 🗂️ **Calendar filter** — optionally show or hide single calendars from a button next to the title; the selection is remembered in the browser
 * 🕓 **Custom time window** — show only a chosen time range (e.g. 08:00–16:00) and optionally get a small `+n` hint for events outside of it
 
 ---
+
+<!-- ha-marketplace:exclude-start -->
 
 ## Installation
 
@@ -58,14 +64,16 @@ A custom Home Assistant Lovelace card that displays calendar events in a weekly 
 
 ### Manual
 
-1. Copy `dist/timetable-card.js` and the `dist/translations/` folder to  
-   `config/www/timetable-card/`
-2. Add a resource in **Settings → Dashboards → Resources**:
+1. Download `timetable-card.zip` from the latest [release](https://github.com/KingDando8430/HA-Timetable-Card/releases)
+2. Unzip it to `config/www/timetable-card/`, so that `timetable-card.js` and the `translations/` folder sit next to each other
+3. Add a resource in **Settings → Dashboards → Resources**:
    ```
    URL:  /local/timetable-card/timetable-card.js
    Type: JavaScript module
    ```
-3. Reload the browser
+4. Reload the browser
+
+<!-- ha-marketplace:exclude-end -->
 
 ---
 
@@ -100,6 +108,7 @@ time_interval: event_based
 px_per_min: 1.4
 refresh_interval: auto
 show_create_event_button: false
+show_delete_event_button: false
 keywords:
   - keyword: Math
     color: "#1f76f7"
@@ -137,11 +146,19 @@ keywords:
 | `show_description_indicator` | `false` | Show a small ⓘ on events that have a description |
 | `auto_switch_week` | `false` | Automatically show next week once the selected weekdays have passed (Fixed weekdays only) |
 | `show_create_event_button` | `false` | Show a floating button on the card for quickly adding a new calendar event |
+| `show_delete_event_button` | `false` | Show a delete button in the event pop-up (see [Deleting events](#deleting-events)) |
 | `show_calendar_filter` | `false` | Show a calendar-filter button next to the title to show or hide single calendars (needs at least two calendars). The selection is stored in the browser |
 | `time_range` | — | Show only a time window: `start` and `end` as `HH:MM`. Events outside of it are left out, events crossing its edges are cut off. Not set = automatic |
 | `show_out_of_range_hint` | `false` | With `time_range`: show a small `+n` badge at the top/bottom of a day for events before/after the window |
 | `fontsize` | — | Text size in px per element (see below) |
-| `keywords` | `[]` | Keyword rules (see below) 
+| `keywords` | `[]` | Keyword rules (see below) |
+
+### Deleting events
+
+With `show_delete_event_button: true` the event pop-up gets a **Delete event** button. It asks once before anything is removed.
+
+- Only calendars that support deleting events offer it, the same way Home Assistant's own calendar panel does. Read-only calendars, like WebUntis, never show the button.
+- For repeating events you choose between **only this event** and **this and all future events**.
 
 ### Calendar Visibility (YAML only)
 
@@ -215,6 +232,8 @@ keywords:
 
 ---
 
+<!-- ha-marketplace:exclude-start -->
+
 ## File Structure
 
 ```
@@ -224,8 +243,12 @@ timetable-card/
 │   └── translations/
 │       ├── en.json
 │       └── de.json
+├── docs/
+│   └── demo/
 └── ...
 ```
+
+<!-- ha-marketplace:exclude-end -->
 
 ---
 

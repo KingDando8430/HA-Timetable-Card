@@ -2,10 +2,10 @@
 // Home Assistant Timetable Card
 // Author: KingDando8430
 // https://github.com/KingDando8430/HA-Timetable-Card
-// Version: 1.6.2
+// Version: 1.7.0
 // ═══════════════════════════════════════════════════════════════════
 
-const TC_VERSION = '1.6.2';
+const TC_VERSION = '1.7.0';
 
 window.customCards = window.customCards || [];
 window.customCards.push({
@@ -56,7 +56,8 @@ const TC_SAFE_DEFAULTS = {
 
 async function tcLoadStrings(lang) {
   if (TC_STRINGS_CACHE[lang]) return TC_STRINGS_CACHE[lang];
-  const base = new URL(import.meta.url).pathname.replace(/\/[^/]+$/, '');
+  // Folder of this file, including its origin: the card may be served from another host than the page (e.g. the demo site).
+  const base = new URL('.', import.meta.url).href.replace(/\/$/, '');
   try {
     const res = await fetch(`${base}/translations/${lang}.json?v=${TC_VERSION}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -104,6 +105,7 @@ const TC_DEFAULT = {
   show_calendar: true,
   show_now_line: true,
   show_create_event_button: false,
+  show_delete_event_button: false,
   show_calendar_filter: false,
   time_range: null,
   show_out_of_range_hint: false,
@@ -1330,6 +1332,10 @@ ha-switch{flex-shrink:0}
     <div><div class="rl">${t.disp_create_event_btn}</div><div class="rs">${t.disp_create_event_btn_sub}</div></div>
     <ha-switch id="sw-create-event-btn" ${c.show_create_event_button===true?'checked':''}></ha-switch>
   </div>
+  <div class="row">
+    <div><div class="rl">${t.disp_delete_event_btn}</div><div class="rs">${t.disp_delete_event_btn_sub}</div></div>
+    <ha-switch id="sw-delete-event-btn" ${c.show_delete_event_button===true?'checked':''}></ha-switch>
+  </div>
   <div class="row${cfDis?' dis':''}" id="cf-row">
     <div><div class="rl">${t.disp_calfilter}</div><div class="rs">${cfDis ? t.disp_calfilter_need2 : t.disp_calfilter_sub}</div></div>
     <ha-switch id="sw-calfilter" ${c.show_calendar_filter===true?'checked':''} ${cfDis?'disabled':''}></ha-switch>
@@ -1403,6 +1409,7 @@ ha-switch{flex-shrink:0}
     s.getElementById('sw-nowline').addEventListener('change', e => this._set('show_now_line', e.target.checked));
     s.getElementById('sw-desc-ind').addEventListener('change', e => this._set('show_description_indicator', e.target.checked));
     s.getElementById('sw-create-event-btn').addEventListener('change', e => this._set('show_create_event_button', e.target.checked));
+    s.getElementById('sw-delete-event-btn').addEventListener('change', e => this._set('show_delete_event_button', e.target.checked));
     s.getElementById('sw-calfilter').addEventListener('change', e => this._set('show_calendar_filter', e.target.checked));
     s.getElementById('fs-open').addEventListener('click', () => { this._editorPage = 'fontsize'; this._render(); });
     s.getElementById('sw-first-day').addEventListener('change', e => {
@@ -2361,6 +2368,16 @@ class TimetableCard extends HTMLElement {
         .tc-popup-close{position:absolute;top:12px;right:12px;background:var(--secondary-background-color,rgba(120,120,128,.15));border:none;border-radius:50%;width:28px;height:28px;display:flex;align-items:center;justify-content:center;cursor:pointer;color:var(--secondary-text-color);transition:background .15s}
         .tc-popup-close:hover{background:var(--secondary-background-color,rgba(120,120,128,.25))}
         .tc-popup-wrap{position:relative}
+        .pd-del{margin-top:16px;padding-top:14px;border-top:1px solid var(--divider-color,rgba(120,120,128,.2))}
+        .pd-del-msg{font-size:13px;color:var(--primary-text-color);line-height:1.45;margin-bottom:10px;word-break:break-word}
+        .pd-del-err{color:var(--error-color,#ff3b30)}
+        .pd-del-actions{display:flex;gap:8px}
+        .pd-del-actions.col{flex-direction:column}
+        .pd-del-btn{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;border:none;border-radius:12px;padding:10px 12px;font:inherit;font-size:13.5px;font-weight:600;cursor:pointer;background:var(--secondary-background-color,rgba(120,120,128,.15));color:var(--primary-text-color);transition:filter .15s,transform .1s}
+        .pd-del-btn:hover{filter:brightness(.96)}
+        .pd-del-btn:active{transform:scale(.98)}
+        .pd-del-btn.danger{background:rgba(255,59,48,.12);color:var(--error-color,#ff3b30)}
+        .pd-del-btn ha-icon{color:inherit}
       </style>
       <div class="tc-popup-wrap">
         <div class="tc-popup">
@@ -2369,6 +2386,7 @@ class TimetableCard extends HTMLElement {
             <div class="tc-popup-body">
               <div class="tc-popup-title">${tcEsc(title)}</div>
               ${rows}
+              ${this._canDeleteEvent(ev) ? '<div class="pd-del" id="tc-del-area"></div>' : ''}
             </div>
           </div>
         </div>
@@ -2381,6 +2399,78 @@ class TimetableCard extends HTMLElement {
     overlay.querySelector('#tc-pop-close').addEventListener('click', () => this._closePopup());
     document.body.appendChild(overlay);
     this._popup = overlay;
+    this._bindPopupDelete(overlay, ev);
+  }
+
+  // ── Delete event (optional, `show_delete_event_button`) ─────────
+  // Extra fields the pop-up needs to delete an event. Only added when the option is on.
+  _deleteInfo(ev) {
+    if (this._config.show_delete_event_button !== true || !ev || !ev.uid) return {};
+    return { uid: ev.uid, ...(ev.recurrence_id ? { rid: ev.recurrence_id } : {}), ...(ev.rrule ? { rr: true } : {}) };
+  }
+
+  // Only for calendars that can delete (CalendarEntityFeature.DELETE_EVENT = 2) and events that carry a uid.
+  // WebUntis and other read-only calendars never offer it.
+  _canDeleteEvent(ev) {
+    if (this._config.show_delete_event_button !== true) return false;
+    if (!ev || !ev.uid || !ev._entityId) return false;
+    if (!this._getEntities().some(en => en.id === ev._entityId)) return false;
+    const feat = Number(this._hass?.states?.[ev._entityId]?.attributes?.supported_features) || 0;
+    return (feat & 2) === 2;
+  }
+
+  _bindPopupDelete(overlay, ev) {
+    const area = overlay.querySelector('#tc-del-area');
+    if (!area) return;
+    const t = tcS(this._hass);
+    const recurring = !!ev.recurrence_id;
+    const wholeSeries = !recurring && ev.rrule === true;
+    const icon = '<ha-icon icon="mdi:trash-can-outline" style="--mdc-icon-size:18px"></ha-icon>';
+    const on = (sel, fn) => area.querySelector(sel)?.addEventListener('click', fn);
+
+    const idle = (errText) => {
+      area.innerHTML = (errText ? `<div class="pd-del-msg pd-del-err">${tcEsc(errText)}</div>` : '')
+        + `<button class="pd-del-btn danger" id="tc-del-open">${icon}${tcEsc(t.del_btn)}</button>`;
+      on('#tc-del-open', ask);
+    };
+    const ask = () => {
+      if (recurring) {
+        area.innerHTML = `<div class="pd-del-msg">${tcEsc(t.del_confirm)}</div>
+          <div class="pd-del-actions col">
+            <button class="pd-del-btn danger" id="tc-del-one">${tcEsc(t.del_this)}</button>
+            <button class="pd-del-btn danger" id="tc-del-future">${tcEsc(t.del_future)}</button>
+            <button class="pd-del-btn" id="tc-del-cancel">${tcEsc(t.ce_cancel)}</button>
+          </div>`;
+        on('#tc-del-one', () => run('one'));
+        on('#tc-del-future', () => run('future'));
+      } else {
+        area.innerHTML = `<div class="pd-del-msg">${tcEsc(wholeSeries ? t.del_confirm_series : t.del_confirm)}</div>
+          <div class="pd-del-actions">
+            <button class="pd-del-btn" id="tc-del-cancel">${tcEsc(t.ce_cancel)}</button>
+            <button class="pd-del-btn danger" id="tc-del-go">${tcEsc(t.del_confirm_btn)}</button>
+          </div>`;
+        on('#tc-del-go', () => run('one'));
+      }
+      on('#tc-del-cancel', () => idle());
+    };
+    const run = async (mode) => {
+      area.innerHTML = `<div class="pd-del-msg">${tcEsc(t.del_deleting)}</div>`;
+      const msg = { type: 'calendar/event/delete', entity_id: ev._entityId, uid: ev.uid };
+      if (recurring) {
+        msg.recurrence_id = ev.recurrence_id;
+        if (mode === 'future') msg.recurrence_range = 'THISANDFUTURE'; // HA compares this value verbatim
+      }
+      try {
+        await this._hass.callWS(msg);
+      } catch (err) {
+        idle((err && err.message) ? err.message : t.del_error);
+        return;
+      }
+      this._closePopup();
+      this._lastFetchKey = null;
+      this._fetchEvents();
+    };
+    idle();
   }
 
   _closePopup() {
@@ -2800,7 +2890,7 @@ ha-card{overflow:hidden;border-radius:var(--ha-card-border-radius,16px);position
           const sty = tcChipStyle(col);
           const renamed = this._applyRename(ev, kwRule);
           const label = renamed || ev.summary || t.all_day;
-          return `<div class="allday-chip" style="${tcEsc(sty)}" data-evid="${tcEsc(JSON.stringify({s:ev.start,e:ev.end,sum:ev.summary,loc:ev.location,desc:ev.description,eid:ev._entityId}))}">${tcEsc(label)}</div>`;
+          return `<div class="allday-chip" style="${tcEsc(sty)}" data-evid="${tcEsc(JSON.stringify({s:ev.start,e:ev.end,sum:ev.summary,loc:ev.location,desc:ev.description,eid:ev._entityId,...this._deleteInfo(ev)}))}">${tcEsc(label)}</div>`;
         }).join('');
         return `<div class="allday-col">${chips}</div>`;
       }).join('');
@@ -2890,7 +2980,7 @@ ha-card{overflow:hidden;border-radius:var(--ha-card-border-radius,16px);position
         } else if (isCurr) {
           sty += `background:rgba(var(--rgb-primary-color,3,169,244),.13);border-left-color:var(--primary-color,#03a9f4);`;
         }
-        const evData = JSON.stringify({ s: ev.start, e: ev.end, sum: ev.summary, loc: ev.location, desc: ev.description, eid: ev._entityId, tch: teacher, ...(hwTexts.length ? { hw: hwTexts } : {}) });
+        const evData = JSON.stringify({ s: ev.start, e: ev.end, sum: ev.summary, loc: ev.location, desc: ev.description, eid: ev._entityId, tch: teacher, ...(hwTexts.length ? { hw: hwTexts } : {}), ...this._deleteInfo(ev) });
         return `<div class="ev${isCurr?' now':''}" style="${sty}" data-ev="${tcEsc(evData)}">
           ${isCurr?`<div class="now-badge"></div>`:''}
           <div class="ev-title">${tcEsc(displayTitle)}</div>
@@ -2962,7 +3052,8 @@ ha-card{overflow:hidden;border-radius:var(--ha-card-border-radius,16px);position
           const raw = JSON.parse(el.dataset.ev);
           const synthetic = {
             start: raw.s, end: raw.e, summary: raw.sum,
-            location: raw.loc, description: raw.desc, _entityId: raw.eid, _teacher: raw.tch, _homework: raw.hw
+            location: raw.loc, description: raw.desc, _entityId: raw.eid, _teacher: raw.tch, _homework: raw.hw,
+            uid: raw.uid, recurrence_id: raw.rid, rrule: raw.rr
           };
           this._openPopup(synthetic);
         } catch {}
@@ -2975,7 +3066,8 @@ ha-card{overflow:hidden;border-radius:var(--ha-card-border-radius,16px);position
           const raw = JSON.parse(el.dataset.evid);
           const synthetic = {
             start: raw.s, end: raw.e, summary: raw.sum,
-            location: raw.loc, description: raw.desc, _entityId: raw.eid, _teacher: raw.tch
+            location: raw.loc, description: raw.desc, _entityId: raw.eid, _teacher: raw.tch,
+            uid: raw.uid, recurrence_id: raw.rid, rrule: raw.rr
           };
           this._openPopup(synthetic);
         } catch {}

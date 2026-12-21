@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Timetable Card Demo</title>
+<meta name="color-scheme" content="light dark">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Timetable Card Demo">
+<meta property="og:image" content="https://raw.githubusercontent.com/KingDando8430/HA-Timetable-Card/main/assets/card-light.jpeg">
+<link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: light dark; --page: #fafafa; }
+  @media (prefers-color-scheme: dark) { :root { --page: #111111; } }
+  html, body { margin: 0; min-height: 100%; background: var(--page); }
+  main { box-sizing: border-box; max-width: 1180px; margin: 0 auto; padding: clamp(8px, 2vw, 24px); }
+</style>
+</head>
+<body>
+<main id="demo"></main>
+
+<script type="module">
+// ─── Where the card comes from ───────────────────────────────────────
+// Always the newest release: the tag is looked up on GitHub and the file is served by jsDelivr
+// (right MIME type, CORS, and the translations/ folder next to it). No file name or version is hard-coded.
+//   ?ref=main     shows the current state of the main branch
+//   ?ref=v1.7.0   shows one specific tag or branch
+const REPO  = 'KingDando8430/HA-Timetable-Card';
+const EMBED = 'https://demo.home-assistant.io/embed.js';
+const cardUrl = (ref) => `https://cdn.jsdelivr.net/gh/${REPO}@${encodeURIComponent(ref)}/dist/timetable-card.js`;
+
+async function latestRelease() {
+  const KEY = 'tc-demo-latest';
+  try {
+    const hit = JSON.parse(sessionStorage.getItem(KEY) || 'null');
+    if (hit && Date.now() - hit.t < 10 * 60_000) return hit.tag;
+  } catch {}
+  try {
+    const res = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { Accept: 'application/vnd.github+json' } });
+    if (res.ok) {
+      const tag = (await res.json()).tag_name;
+      if (tag) { try { sessionStorage.setItem(KEY, JSON.stringify({ t: Date.now(), tag })); } catch {} return tag; }
+    }
+  } catch {}
+  return null;
+}
+
+// ─── Demo data: lessons around the current week, so the demo is never empty ───
+const pad = (n) => String(n).padStart(2, '0');
+const isoDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const mondayOf = (d) => { const m = new Date(d.getFullYear(), d.getMonth(), d.getDate()); m.setDate(m.getDate() - ((m.getDay() + 6) % 7)); return m; };
+const timed = (day, [h1, m1, h2, m2], extra) => ({
+  start: { dateTime: new Date(day.getFullYear(), day.getMonth(), day.getDate(), h1, m1).toISOString() },
+  end:   { dateTime: new Date(day.getFullYear(), day.getMonth(), day.getDate(), h2, m2).toISOString() },
+  ...extra,
+});
+const allDay = (day, extra) => {
+  const next = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1);
+  return { start: { date: isoDate(day) }, end: { date: isoDate(next) }, ...extra };
+};
+
+const SLOTS = [[8, 0, 8, 45], [8, 55, 9, 40], [9, 50, 10, 35], [10, 55, 11, 40], [11, 50, 12, 35], [13, 30, 14, 15], [14, 25, 15, 10]];
+const ROOMS = { Math: 'A 101', English: 'B 204', Physics: 'Lab 2', History: 'B 110', Art: 'Studio', PE: 'Gym', Chemistry: 'Lab 1', Biology: 'Lab 3', Music: 'M 01' };
+const WEEK = [
+  ['Math', 'English', 'Physics', 'History', 'Art'],
+  ['Biology', 'Math', 'PE', 'PE', 'Chemistry', 'Music'],
+  ['English', 'History', 'Math', 'Physics', 'Chemistry'],
+  ['Physics', 'Math', 'English', 'Biology', null, 'Art', 'Art'],
+  ['History', 'English', 'Math', 'Music'],
+];
+
+function buildCalendars(now = new Date()) {
+  const school = [], sports = [];
+  const first = mondayOf(now);
+  for (let w = -1; w <= 3; w++) {
+    WEEK.forEach((lessons, d) => {
+      const day = new Date(first.getFullYear(), first.getMonth(), first.getDate() + w * 7 + d);
+      lessons.forEach((subject, i) => {
+        if (!subject) return;
+        let summary = subject, description = '';
+        if (subject === 'Physics' && ((Math.abs(w) % 2 === 0 && d === 0) || (Math.abs(w) % 2 === 1 && d === 3))) summary = 'Physics (Cancelled)';
+        else if (subject === 'Chemistry' && d === 2 && w % 2 === 0) description = 'Room change';
+        else if (subject === 'Math' && d === 4) description = 'Test';
+        school.push(timed(day, SLOTS[i], { summary, location: ROOMS[subject], description }));
+      });
+      if (d === 1) sports.push(timed(day, [16, 0, 17, 30], { summary: 'Football practice', location: 'Sports field', description: '' }));
+      if (d === 3) sports.push(timed(day, [15, 30, 16, 30], { summary: 'Swimming', location: 'City pool', description: '' }));
+      if (d === 2 && w % 2 === 1) school.push(allDay(day, { summary: 'Project day', description: 'No regular lessons' }));
+    });
+  }
+  return { 'calendar.school': school, 'calendar.sports': sports };
+}
+
+const ENTITIES = [
+  { entity_id: 'calendar.school', state: 'off', attributes: { friendly_name: 'School' } },
+  { entity_id: 'calendar.sports', state: 'off', attributes: { friendly_name: 'Sports' } },
+];
+
+const CARD = {
+  type: 'custom:timetable-card',
+  entities: [
+    { id: 'calendar.school', color: '#2f7cf6' },
+    { id: 'calendar.sports', color: '#34c759' },
+  ],
+  weekdays: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
+  auto_switch_week: true,
+  show_description_indicator: true,
+  show_calendar_filter: true,
+  keywords: [
+    { keyword: 'Cancelled', color: '#ff3b30', exact_match: false, color_mode: 'block' },
+    { keyword: 'Room change', color: '#ffcc00', exact_match: false, color_mode: 'block', match_source: 'description' },
+    { keyword: 'Test', color: '#af52de', exact_match: true, color_mode: 'border', match_source: 'description' },
+  ],
+};
+
+const json = (type, data) => {
+  const s = document.createElement('script');
+  s.type = type;
+  s.textContent = JSON.stringify(data);
+  return s;
+};
+
+// ─── Boot: demo script first, then the card, then the elements ───────
+async function start() {
+  await import(EMBED);
+
+  const wanted = new URLSearchParams(location.search).get('ref');
+  const ref = wanted || (await latestRelease()) || 'main';
+  try { await import(cardUrl(ref)); }
+  catch (err) {
+    if (ref === 'main') throw err;
+    await import(cardUrl('main'));
+  }
+
+  const provider = document.createElement('ha-embed-provider');
+  provider.append(json('application/json', { entities: ENTITIES, calendars: buildCalendars() }));
+  const card = document.createElement('ha-embed-card');
+  card.append(json('application/json', CARD));
+  provider.append(card);
+  document.getElementById('demo').append(provider);
+}
+
+start().catch((err) => console.error('Timetable Card Demo:', err));
+</script>
+</body>
+</html>
